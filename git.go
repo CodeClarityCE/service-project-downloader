@@ -79,9 +79,17 @@ func cacheFailureBackoff() time.Duration {
 	return defaultCacheFailureBackoff
 }
 
-// newGitCmd builds every git process the downloader starts.
+// serviceSecrets are secrets in the downloader's environment that git does not need.
+var serviceSecrets = []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD", "NVD_API_KEY", "VULNERABILITY_LOOKUP_API_KEY"}
+
+// newGitCmd builds every git process the downloader starts, with its environment minus serviceSecrets.
 var newGitCmd = func(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(pair string) bool {
+		name, _, _ := strings.Cut(pair, "=")
+		return slices.Contains(serviceSecrets, name)
+	})
+	return cmd
 }
 
 // runGit runs a local git command; see runGitEnv.
@@ -99,7 +107,7 @@ func runGitEnv(ctx context.Context, dir string, env []string, args ...string) er
 	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(append(os.Environ(),
+	cmd.Env = append(append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0", // no interactive username/password prompt
 		"GIT_ASKPASS=true",      // no askpass helper hang
 		"GCM_INTERACTIVE=never", // git-credential-manager non-interactive
@@ -116,7 +124,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		cmd.Dir = dir
 	}
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=true",
 		"GCM_INTERACTIVE=never",
@@ -130,7 +138,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 // It takes an analysis, project, integration, and organization as input parameters.
 // The analysis parameter contains information about the branch and commit to clone.
 // The project parameter contains the URL of the git project to clone.
-// The integration parameter contains the access token for authentication.
+// The integration parameter contains the encrypted access token for authentication.
 // The organization parameter specifies the destination folder for the cloned project.
 // If the analysis has a commit specified, Git checks out that commit after cloning the project.
 // The function returns an error if any of the git commands fail.
@@ -145,8 +153,13 @@ func Git(analysis codeclarity.Analysis, project codeclarity.Project, integration
 		return err
 	}
 
+	token, err := accessToken(integration)
+	if err != nil {
+		return err
+	}
+
 	// Vet the address before any git process; the token goes only to the integration's host.
-	policy := newRemotePolicy(integration.ServiceDomain, integration.AccessToken)
+	policy := newRemotePolicy(integration.ServiceDomain, token)
 	rem, err := policy.vet(ctx, project.Url, true)
 	if err != nil {
 		logger.WithError(err).WithField("host", hostOf(project.Url)).Warn("Refused the repository address")

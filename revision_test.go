@@ -69,7 +69,7 @@ func TestGitClonesBranchWithSlash(t *testing.T) {
 	host := "gitlab.test:" + srv.port(t)
 	org, project := uuid.New(), codeclarity.Project{Id: uuid.New(), Url: "https://" + host + "/repo.git"}
 
-	if err := Git(codeclarity.Analysis{Branch: "feature/x"}, project, gitlabIntegration("https://"+host), org); err != nil {
+	if err := Git(codeclarity.Analysis{Branch: "feature/x"}, project, gitlabIntegration(t, "https://"+host), org); err != nil {
 		t.Fatalf("Git: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(base, org.String(), "projects", project.Id.String(), "feature", "x", ".git")); err != nil {
