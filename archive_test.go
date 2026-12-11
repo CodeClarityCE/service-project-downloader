@@ -180,16 +180,16 @@ func TestExtractDoesNotWriteThroughSymlinks(t *testing.T) {
 func TestExtractLeavesNoLinks(t *testing.T) {
 	for _, x := range extractors {
 		t.Run(x.name, func(t *testing.T) {
-			outside := t.TempDir()
-			if err := os.WriteFile(filepath.Join(outside, "other.json"), []byte("outside"), 0o600); err != nil {
+			target := t.TempDir()
+			if err := os.WriteFile(filepath.Join(target, "other.json"), []byte("target"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			src := filepath.Join(t.TempDir(), "upload"+x.ext)
 			dest := t.TempDir()
 			x.write(t, src, []entry{
 				{name: "package.json", body: "{}"},
-				{name: "file", link: filepath.Join(outside, "other.json")},
-				{name: "folder", link: outside},
+				{name: "file", link: filepath.Join(target, "other.json")},
+				{name: "folder", link: target},
 				{name: "nested.tar.gz", body: "kept as it is"},
 			})
 			if err := x.extract(src, dest); err != nil {
@@ -204,8 +204,8 @@ func TestExtractLeavesNoLinks(t *testing.T) {
 					t.Errorf("%s is not a plain file", e.Name())
 				}
 			}
-			if b, err := os.ReadFile(filepath.Join(dest, "file")); err == nil && string(b) == "outside" { //nolint:gosec // G304: the test's own files
-				t.Error("a file outside the destination is readable through it")
+			if b, err := os.ReadFile(filepath.Join(dest, "file")); err == nil && string(b) == "target" { //nolint:gosec // G304: the test's own files
+				t.Error("file is not a plain file")
 			}
 		})
 	}
@@ -213,7 +213,7 @@ func TestExtractLeavesNoLinks(t *testing.T) {
 
 func TestExtractTarSkipsHardLinks(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "other.json")
-	if err := os.WriteFile(target, []byte("outside"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte("target"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
