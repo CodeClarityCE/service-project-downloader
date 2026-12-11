@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,6 +174,66 @@ func TestExtractDoesNotWriteThroughSymlinks(t *testing.T) {
 				t.Error("an entry was written through a symlink outside the destination")
 			}
 		})
+	}
+}
+
+func TestExtractLeavesNoLinks(t *testing.T) {
+	for _, x := range extractors {
+		t.Run(x.name, func(t *testing.T) {
+			outside := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outside, "other.json"), []byte("outside"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			src := filepath.Join(t.TempDir(), "upload"+x.ext)
+			dest := t.TempDir()
+			x.write(t, src, []entry{
+				{name: "package.json", body: "{}"},
+				{name: "file", link: filepath.Join(outside, "other.json")},
+				{name: "folder", link: outside},
+				{name: "nested.tar.gz", body: "kept as it is"},
+			})
+			if err := x.extract(src, dest); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if !e.Type().IsRegular() {
+					t.Errorf("%s is not a plain file", e.Name())
+				}
+			}
+			if b, err := os.ReadFile(filepath.Join(dest, "file")); err == nil && string(b) == "outside" { //nolint:gosec // G304: the test's own files
+				t.Error("a file outside the destination is readable through it")
+			}
+		})
+	}
+}
+
+func TestExtractTarSkipsHardLinks(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "other.json")
+	if err := os.WriteFile(target, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	if err := tw.WriteHeader(&tar.Header{Name: "hard", Typeflag: tar.TypeLink, Linkname: target}); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	src, dest := filepath.Join(t.TempDir(), "upload.tar.gz"), t.TempDir()
+	if err := os.WriteFile(src, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractTarGz(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "hard")); err == nil {
+		t.Error("a hard link was extracted")
 	}
 }
 
