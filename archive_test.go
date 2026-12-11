@@ -252,3 +252,21 @@ func TestExtractStopsAtSizeCap(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractRefusesFoldersNestedTooDeep(t *testing.T) {
+	for _, x := range extractors {
+		for levels, want := range map[int]error{maxFolderDepth: nil, maxFolderDepth + 1: errArchiveTooDeep, 5_000: errArchiveTooDeep} {
+			src, dest := filepath.Join(t.TempDir(), "upload"+x.ext), t.TempDir()
+			x.write(t, src, []entry{
+				{name: "package.json", body: "{}"},
+				{name: strings.Repeat("d/", levels) + "a.js", body: "x"},
+			})
+			if err := x.extract(src, dest); !errors.Is(err, want) {
+				t.Errorf("%s, %d levels: err = %v", x.name, levels, err)
+			}
+		}
+	}
+	if got := archiveFailureReason(errArchiveTooDeep); !strings.Contains(got, "256 levels") {
+		t.Errorf("reason = %q", got)
+	}
+}

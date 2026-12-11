@@ -144,6 +144,9 @@ type extraction struct {
 	files   int
 }
 
+// errArchiveTooDeep is returned for an archive whose entries nest deeper than a checkout may.
+var errArchiveTooDeep = fmt.Errorf("the archive has folders nested more than %d levels deep", maxFolderDepth)
+
 // entryPath strips the single root directory and rejects names that leave the destination.
 func entryPath(name, stripPrefix string) (string, bool, error) {
 	if stripPrefix != "" {
@@ -156,6 +159,10 @@ func entryPath(name, stripPrefix string) (string, bool, error) {
 	rel := filepath.FromSlash(name)
 	if !filepath.IsLocal(rel) {
 		return "", false, fmt.Errorf("illegal file path: %s", name)
+	}
+	rel = filepath.Clean(rel)
+	if strings.Count(rel, string(filepath.Separator)) > maxFolderDepth {
+		return "", false, errArchiveTooDeep
 	}
 	return rel, true, nil
 }

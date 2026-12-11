@@ -45,7 +45,7 @@ func main() {
 func Downloader() {
 	// Finish this before the service connects, so no message is taken first.
 	if err := sweepCheckouts(context.Background(), archiveRoot(os.Getenv("DOWNLOAD_PATH"))); err != nil {
-		log.Fatalf("Failed to check older checkouts: %v", err)
+		log.Fatalf("Failed to tidy the download folder: %v", err)
 	}
 
 	service, err := CreateDownloaderService()

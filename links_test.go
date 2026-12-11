@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -195,27 +194,50 @@ func TestABranchBelowALinkReplacesIt(t *testing.T) {
 	}
 }
 
-// hookedFS runs a hook before it lists each folder.
-type hookedFS struct {
-	fs.FS
-	before func(folder string) error
-}
-
-func (h hookedFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	if err := h.before(name); err != nil {
-		return nil, err
+// hookReads calls before each time a folder is listed; its error replaces the listing.
+func hookReads(t *testing.T, before func(folder string) error) {
+	t.Helper()
+	saved := readFolder
+	readFolder = func(folder *os.Root) ([]fs.DirEntry, error) {
+		if err := before(filepath.Base(folder.Name())); err != nil {
+			return nil, err
+		}
+		return saved(folder)
 	}
-	return fs.ReadDir(h.FS, name)
+	t.Cleanup(func() { readFolder = saved })
 }
 
-func TestACheckoutSwappedDuringTheSearchHasNoLink(t *testing.T) {
+// makeDeep creates levels folders named d inside each other below folder.
+func makeDeep(t *testing.T, folder string, levels int) {
+	t.Helper()
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	at, err := os.OpenRoot(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range levels {
+		if err := at.Mkdir("d", 0o750); err != nil {
+			t.Fatal(err)
+		}
+		next, err := at.OpenRoot("d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = at.Close()
+		at = next
+	}
+	_ = at.Close()
+}
+
+func TestACheckoutSwappedDuringTheCheckIsCheckedAgain(t *testing.T) {
 	v := newVolume(t)
-	v.write(t, "main/a/package.json")
-	v.write(t, "main/b/package.json")
+	v.link(t, "main/b/link", "x")
 	v.write(t, "new/package.json")
 	swapped := false
-	files := hookedFS{os.DirFS(v.base), func(folder string) error {
-		if folder != "main/a" {
+	hookReads(t, func(folder string) error {
+		if folder != "b" || swapped {
 			return nil
 		}
 		swapped = true
@@ -223,23 +245,66 @@ func TestACheckoutSwappedDuringTheSearchHasNoLink(t *testing.T) {
 			return err
 		}
 		return os.Rename(filepath.Join(v.base, "new"), filepath.Join(v.base, "main"))
-	}}
-	if found, err := holdsLink(files, "main"); found || err != nil || !swapped {
-		t.Errorf("found = %v, err = %v, swapped = %v", found, err, swapped)
+	})
+	if err := clearLinks(v.base, filepath.Join(v.base, "main")); err != nil || !swapped {
+		t.Errorf("err = %v, swapped = %v", err, swapped)
+	}
+	if !v.has("main/package.json") {
+		t.Error("the new checkout was removed")
 	}
 }
 
-func TestASearchThatFailsIsReported(t *testing.T) {
+func TestACheckoutThatCannotBeCheckedIsRemoved(t *testing.T) {
 	v := newVolume(t)
-	v.write(t, "main/a/package.json")
-	files := hookedFS{os.DirFS(v.base), func(folder string) error {
-		if folder == "main/a" {
+	v.write(t, "main/bad/package.json")
+	hookReads(t, func(folder string) error {
+		if folder == "bad" {
 			return fs.ErrPermission
 		}
 		return nil
-	}}
-	if found, err := holdsLink(files, "main"); found || !errors.Is(err, fs.ErrPermission) {
-		t.Errorf("found = %v, err = %v", found, err)
+	})
+	if err := clearLinks(v.base, filepath.Join(v.base, "main")); err != nil || v.has("main") {
+		t.Errorf("err = %v, kept = %v", err, v.has("main"))
+	}
+}
+
+func TestFolderDepthLimit(t *testing.T) {
+	for levels, kept := range map[int]bool{maxFolderDepth: true, maxFolderDepth + 1: false, 20_000: false} {
+		v := newVolume(t)
+		makeDeep(t, filepath.Join(v.base, "main"), levels)
+		if err := clearLinks(v.base, filepath.Join(v.base, "main")); err != nil || v.has("main") != kept {
+			t.Errorf("%d levels: err = %v, kept = %v", levels, err, v.has("main"))
+		}
+		if entries, err := os.ReadDir(v.base); err != nil || len(entries) > 1 || !kept && len(entries) != 0 {
+			t.Errorf("%d levels: left behind %v, %v", levels, entries, err)
+		}
+	}
+}
+
+func TestRunsAgainWithANameThatIsNotUTF8(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		r := newLinkRepo(t)
+		work := filepath.Join(t.TempDir(), "work")
+		run(t, "", "clone", "-q", r.bare, work)
+		if err := os.Mkdir(filepath.Join(work, "caf\xe9"), 0o750); err != nil {
+			t.Skipf("the file system refuses the name: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "caf\xe9", "a\xff.json"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(t, work, "add", ".")
+		run(t, work, "commit", "-q", "-m", "name")
+		run(t, work, "push", "-q", "origin", "HEAD:main")
+		analysis := r.analysis("")
+		if pinned {
+			analysis.Commit = run(t, work, "rev-parse", "HEAD")
+		}
+		for range 2 {
+			r.check(t, analysis, "")
+		}
+		if _, err := os.Stat(filepath.Join(projectSourcePath(r.download, r.org, r.project, analysis), "caf\xe9", "a\xff.json")); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

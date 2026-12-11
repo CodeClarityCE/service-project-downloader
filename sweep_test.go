@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
@@ -147,26 +148,145 @@ func TestReplicasSweepTogether(t *testing.T) {
 	wg.Wait()
 }
 
-func TestAnIncompleteSweepFailsWithoutAMarker(t *testing.T) {
-	cases := map[string]func(t *testing.T, v volume){
-		"projects is a file":      func(t *testing.T, v volume) { v.write(t, filepath.Join(v.org, "projects")) },
-		"projects is a link":      func(t *testing.T, v volume) { v.link(t, filepath.Join(v.org, "projects"), t.TempDir()) },
-		"organization is a link":  func(t *testing.T, v volume) { v.link(t, v.org, t.TempDir()) },
-		"project is a link":       func(t *testing.T, v volume) { v.link(t, v.project, t.TempDir()) },
-		"marker cannot be locked": func(t *testing.T, v volume) { v.write(t, sweptMarker+".lock/x") },
+// sweepNextToAGoodProject sweeps a volume holding a good checkout beside what arrange adds.
+func sweepNextToAGoodProject(t *testing.T, arrange func(v volume)) volume {
+	t.Helper()
+	v := newVolume(t)
+	good := []string{
+		filepath.Join(v.org, "projects", uuid.NewString(), "main", "package.json"),
+		filepath.Join(uuid.NewString(), "projects", uuid.NewString(), "main", "package.json"),
+	}
+	for _, name := range good {
+		v.write(t, name)
+	}
+	linked := filepath.Join(uuid.NewString(), "projects", uuid.NewString(), "main")
+	v.link(t, filepath.Join(linked, "link"), "x")
+	arrange(v)
+	if err := sweepCheckouts(t.Context(), v.base); err != nil {
+		t.Fatalf("the service does not start: %v", err)
+	}
+	for _, name := range good {
+		if !v.has(name) {
+			t.Errorf("%s is gone", name)
+		}
+	}
+	if v.has(linked) {
+		t.Error("the sweep stopped before a checkout with a link")
+	}
+	return v
+}
+
+func TestABadCheckoutIsRemovedAndTheSweepGoesOn(t *testing.T) {
+	cases := map[string]func(v volume, checkout string){
+		"too deep":   func(v volume, checkout string) { makeDeep(t, filepath.Join(v.base, checkout), 5_000) },
+		"unreadable": func(v volume, checkout string) { v.write(t, filepath.Join(checkout, "bad", "package.json")) },
+		"link below a name that is not UTF-8": func(v volume, checkout string) {
+			v.link(t, filepath.Join(checkout, "caf\xe9", "link"), "x")
+		},
 	}
 	for name, arrange := range cases {
 		t.Run(name, func(t *testing.T) {
-			v := newVolume(t)
-			arrange(t, v)
-			if err := sweepCheckouts(t.Context(), v.base); err == nil {
-				t.Error("no error")
-			}
-			if v.has(sweptMarker) {
-				t.Error("marked as complete")
+			hookReads(t, func(folder string) error {
+				if folder == "bad" {
+					return syscall.EIO
+				}
+				return nil
+			})
+			v := sweepNextToAGoodProject(t, func(v volume) { arrange(v, filepath.Join(v.project, "main")) })
+			if v.has(filepath.Join(v.project, "main")) || !v.has(sweptMarker) {
+				t.Errorf("kept = %v, marked = %v", v.has(filepath.Join(v.project, "main")), v.has(sweptMarker))
 			}
 		})
 	}
+}
+
+func TestNamesThatAreNotUTF8AreKept(t *testing.T) {
+	name := ""
+	v := sweepNextToAGoodProject(t, func(v volume) {
+		name = filepath.Join(v.project, "main", "caf\xe9", "a\xff.json")
+		v.write(t, name)
+	})
+	if !v.has(name) || !v.has(sweptMarker) {
+		t.Errorf("kept = %v, marked = %v", v.has(name), v.has(sweptMarker))
+	}
+}
+
+func TestStrayFilesAreSkipped(t *testing.T) {
+	var strays []string
+	v := sweepNextToAGoodProject(t, func(v volume) {
+		strays = []string{uuid.NewString(), v.project, filepath.Join(uuid.NewString(), "projects")}
+		for _, name := range strays {
+			v.write(t, name)
+		}
+	})
+	for _, name := range append(strays, sweptMarker) {
+		if !v.has(name) {
+			t.Errorf("%s is missing", name)
+		}
+	}
+}
+
+func TestLinkedProjectFoldersAreLeftForTheNextStart(t *testing.T) {
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "kept.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"organization", "projects", "project"} {
+		v := sweepNextToAGoodProject(t, func(v volume) {
+			name := map[string]string{"organization": uuid.NewString(), "projects": filepath.Join(uuid.NewString(), "projects"), "project": v.project}[level]
+			v.link(t, name, target)
+		})
+		if v.has(sweptMarker) {
+			t.Errorf("%s: marked as complete", level)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(target, "kept.json")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestACheckoutThatCannotBeMovedIsLeftForTheNextStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	var project string
+	v := sweepNextToAGoodProject(t, func(v volume) {
+		v.link(t, filepath.Join(v.project, "main", "link"), "x")
+		project = filepath.Join(v.base, v.project)
+		if err := os.Chmod(project, 0o500); err != nil { //nolint:gosec // G302: a folder the test cannot write
+			t.Fatal(err)
+		}
+	})
+	if v.has(sweptMarker) {
+		t.Error("marked as complete")
+	}
+	if err := clearLinks(project, filepath.Join(project, "main")); err == nil {
+		t.Error("a run may use the checkout")
+	}
+	if err := os.Chmod(project, 0o700); err != nil { //nolint:gosec // G302: the test's own folder
+		t.Fatal(err)
+	}
+	v.sweep(t)
+	if v.has(filepath.Join(v.project, "main")) {
+		t.Error("the next start kept it")
+	}
+}
+
+func TestSweepFailsWithoutALockOrMarker(t *testing.T) {
+	t.Run("lock", func(t *testing.T) {
+		v := newVolume(t)
+		v.write(t, sweptMarker+".lock/x")
+		if err := sweepCheckouts(t.Context(), v.base); err == nil || v.has(sweptMarker) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("volume", func(t *testing.T) {
+		v := newVolume(t)
+		hookReads(t, func(string) error { return syscall.EIO })
+		if err := sweepCheckouts(t.Context(), v.base); err == nil || v.has(sweptMarker) {
+			t.Errorf("err = %v", err)
+		}
+	})
 	t.Run("stopped while waiting", func(t *testing.T) {
 		v := newVolume(t)
 		unlock, err := acquireCacheLock(t.Context(), filepath.Join(v.base, sweptMarker+".lock"))
