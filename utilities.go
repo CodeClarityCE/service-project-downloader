@@ -74,6 +74,18 @@ func downloadFailureReason(err error) string {
 	}
 }
 
+// archiveFailureReason turns an extraction error into text safe to show; details stay in the logs.
+func archiveFailureReason(err error) string {
+	switch {
+	case errors.Is(err, errArchiveTooDeep):
+		return "the uploaded archive could not be extracted: " + errArchiveTooDeep.Error()
+	case errors.Is(err, ErrInvalidRevision):
+		return downloadFailureReason(err)
+	default:
+		return "the uploaded archive could not be extracted; check that it is a valid zip or tar.gz file"
+	}
+}
+
 // markAnalysisFailed sets a non-terminal analysis to FAILURE and persists why
 // (failure_reason) in the same UPDATE, so callers polling the analysis can
 // distinguish e.g. unresolvable commits from crashes. A download error is
