@@ -130,7 +130,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 // It takes an analysis, project, integration, and organization as input parameters.
 // The analysis parameter contains information about the branch and commit to clone.
 // The project parameter contains the URL of the git project to clone.
-// The integration parameter contains the access token for authentication.
+// The integration parameter contains the encrypted access token for authentication.
 // The organization parameter specifies the destination folder for the cloned project.
 // If the analysis has a commit specified, Git checks out that commit after cloning the project.
 // The function returns an error if any of the git commands fail.
@@ -145,8 +145,13 @@ func Git(analysis codeclarity.Analysis, project codeclarity.Project, integration
 		return err
 	}
 
+	token, err := accessToken(integration)
+	if err != nil {
+		return err
+	}
+
 	// Vet the address before any git process; the token goes only to the integration's host.
-	policy := newRemotePolicy(integration.ServiceDomain, integration.AccessToken)
+	policy := newRemotePolicy(integration.ServiceDomain, token)
 	rem, err := policy.vet(ctx, project.Url, true)
 	if err != nil {
 		logger.WithError(err).WithField("host", hostOf(project.Url)).Warn("Refused the repository address")
