@@ -207,28 +207,24 @@ func hookReads(t *testing.T, before func(folder string) error) {
 	t.Cleanup(func() { readFolder = saved })
 }
 
-// makeDeep creates levels folders named d inside each other below folder.
+// makeDeep makes a folder with the given levels of folders inside, the deepest first.
 func makeDeep(t *testing.T, folder string, levels int) {
 	t.Helper()
 	if err := os.MkdirAll(folder, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	at, err := os.OpenRoot(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	outer := folder + "-outer"
 	for range levels {
-		if err := at.Mkdir("d", 0o750); err != nil {
+		if err := os.Mkdir(outer, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		next, err := at.OpenRoot("d")
-		if err != nil {
+		if err := os.Rename(folder, filepath.Join(outer, "d")); err != nil {
 			t.Fatal(err)
 		}
-		_ = at.Close()
-		at = next
+		if err := os.Rename(outer, folder); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_ = at.Close()
 }
 
 func TestACheckoutSwappedDuringTheCheckIsCheckedAgain(t *testing.T) {
