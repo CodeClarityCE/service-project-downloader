@@ -79,8 +79,8 @@ func cacheFailureBackoff() time.Duration {
 	return defaultCacheFailureBackoff
 }
 
-// serviceSecrets are the downloader's own secrets, which git does not need.
-var serviceSecrets = []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD"}
+// serviceSecrets are secrets in the downloader's environment that git does not need.
+var serviceSecrets = []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD", "NVD_API_KEY", "VULNERABILITY_LOOKUP_API_KEY"}
 
 // newGitCmd builds every git process the downloader starts, with its environment minus serviceSecrets.
 var newGitCmd = func(ctx context.Context, args ...string) *exec.Cmd {

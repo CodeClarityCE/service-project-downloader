@@ -19,7 +19,7 @@ func TestGitCommandsGetNoServiceSecrets(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_ENV_OUT", out)
-	for _, name := range []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD"} {
+	for _, name := range []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD", "NVD_API_KEY", "VULNERABILITY_LOOKUP_API_KEY"} {
 		t.Setenv(name, "v-service-secret")
 	}
 	kept := []string{
