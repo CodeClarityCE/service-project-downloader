@@ -1,6 +1,6 @@
 module github.com/CodeClarityCE/service-project-downloader
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/CodeClarityCE/utility-boilerplates v0.0.21-alpha
