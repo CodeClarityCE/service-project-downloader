@@ -12,17 +12,12 @@ import (
 var ErrTokenUnreadable = errors.New("TokenUnreadable")
 
 // accessToken decrypts the integration's token, sealed by the API for this row and field.
-// An integration without a token clones anonymously.
 func accessToken(integration codeclarity.Integration) (string, error) {
-	sealed := integration.AccessTokenEncrypted
-	if sealed == (codeclarity.EncryptedSecret{}) {
-		return "", nil
-	}
 	cipher, err := boilerplates.LoadSecretsCipher()
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrTokenUnreadable, err)
 	}
-	token, err := cipher.Decrypt(boilerplates.EncryptedSecret(sealed), "integration.access_token:"+integration.Id.String())
+	token, err := cipher.Decrypt(boilerplates.EncryptedSecret(integration.AccessTokenEncrypted), "integration.access_token:"+integration.Id.String())
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrTokenUnreadable, err)
 	}

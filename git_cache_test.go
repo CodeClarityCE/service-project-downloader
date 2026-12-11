@@ -145,9 +145,11 @@ func TestGitFullFlowViaCache(t *testing.T) {
 		Url: cacheTestURL,
 	}
 
+	// The sealed token is empty, so the public mirror is cloned anonymously.
+	integration := sealedIntegration(t, "github.com", "")
 	for _, sha := range []string{cacheTestSHA1, cacheTestSHA2} {
 		analysis.Commit = sha
-		if err := Git(analysis, project, codeclarity.Integration{ServiceDomain: "github.com"}, org); err != nil {
+		if err := Git(analysis, project, integration, org); err != nil {
 			t.Fatalf("Git() for %s: %v", sha, err)
 		}
 		dest := fmt.Sprintf("%s/%s/projects/%s/%s", base, org, project.Id, sha)

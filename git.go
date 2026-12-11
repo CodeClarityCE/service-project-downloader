@@ -79,9 +79,17 @@ func cacheFailureBackoff() time.Duration {
 	return defaultCacheFailureBackoff
 }
 
-// newGitCmd builds every git process the downloader starts.
+// serviceSecrets are the downloader's own secrets, which git does not need.
+var serviceSecrets = []string{"SECRETS_ENCRYPTION_KEY", "PG_DB_PASSWORD", "AMQP_PASSWORD"}
+
+// newGitCmd builds every git process the downloader starts, with its environment minus serviceSecrets.
 var newGitCmd = func(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(pair string) bool {
+		name, _, _ := strings.Cut(pair, "=")
+		return slices.Contains(serviceSecrets, name)
+	})
+	return cmd
 }
 
 // runGit runs a local git command; see runGitEnv.
@@ -99,7 +107,7 @@ func runGitEnv(ctx context.Context, dir string, env []string, args ...string) er
 	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(append(os.Environ(),
+	cmd.Env = append(append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0", // no interactive username/password prompt
 		"GIT_ASKPASS=true",      // no askpass helper hang
 		"GCM_INTERACTIVE=never", // git-credential-manager non-interactive
@@ -116,7 +124,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		cmd.Dir = dir
 	}
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=true",
 		"GCM_INTERACTIVE=never",

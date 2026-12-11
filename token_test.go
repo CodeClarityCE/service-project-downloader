@@ -10,6 +10,7 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -128,6 +129,34 @@ func TestCloneWithoutTheRightKeyFailsClearlyBeforeGitRuns(t *testing.T) {
 	}
 	if calls := rec.all(); len(calls) != 0 {
 		t.Errorf("want no git process, got %v", calls)
+	}
+}
+
+func TestAnIntegrationWithoutASealedTokenFailsBeforeGitRuns(t *testing.T) {
+	t.Setenv("DOWNLOAD_PATH", t.TempDir())
+	t.Setenv("SECRETS_ENCRYPTION_KEY", hexA)
+	rec := recordGit(t, false)
+	fakeDNS(t, map[string]string{"gitlab.example.com": "203.0.113.10"})
+
+	for _, column := range []string{`{}`, `null`, `{"other":1}`} {
+		integration := codeclarity.Integration{Id: uuid.New(), ServiceDomain: "https://gitlab.example.com"}
+		if err := json.Unmarshal([]byte(column), &integration.AccessTokenEncrypted); err != nil {
+			t.Fatal(err)
+		}
+		err := Git(headAnalysis(), vcsProject("https://gitlab.example.com/group/repo"), integration, uuid.New())
+		if !errors.Is(err, ErrTokenUnreadable) {
+			t.Errorf("%s: want ErrTokenUnreadable, got %v", column, err)
+		}
+	}
+	if calls := rec.all(); len(calls) != 0 {
+		t.Errorf("want no git process, got %v", calls)
+	}
+}
+
+func TestASealedEmptyTokenIsNoToken(t *testing.T) {
+	got, err := accessToken(sealedIntegration(t, "https://gitlab.example.com", ""))
+	if err != nil || got != "" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }
 
