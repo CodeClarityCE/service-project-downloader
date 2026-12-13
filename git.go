@@ -79,9 +79,12 @@ func cacheFailureBackoff() time.Duration {
 	return defaultCacheFailureBackoff
 }
 
+// noLinks makes git write links as plain files; a command-line option wins over any repository's config.
+var noLinks = []string{"-c", "core.symlinks=false"}
+
 // newGitCmd builds every git process the downloader starts.
 var newGitCmd = func(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
+	return exec.CommandContext(ctx, "git", slices.Concat(noLinks, args)...) //nolint:gosec // G204: argv without a shell; revisions and remote URLs are vetted
 }
 
 // runGit runs a local git command; see runGitEnv.
@@ -157,12 +160,17 @@ func Git(analysis codeclarity.Analysis, project codeclarity.Project, integration
 	path := os.Getenv("DOWNLOAD_PATH")
 
 	// Destination folder
-	destination := fmt.Sprintf("%s/%s/%s/%s", path, organization, "projects", project.Id)
+	projectDir := fmt.Sprintf("%s/%s/%s/%s", path, organization, "projects", project.Id)
+	destination := projectDir
 
 	if !hasCommit(analysis) {
 		destination = fmt.Sprintf("%s/%s", destination, analysis.Branch)
 	} else {
 		destination = fmt.Sprintf("%s/%s", destination, analysis.Commit)
+	}
+
+	if err := clearLinks(projectDir, destination); err != nil {
+		return fmt.Errorf("clear older checkout: %w", err)
 	}
 
 	// Persistent per-project bare cache: the study corpus analyses each project
