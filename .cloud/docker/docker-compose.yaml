@@ -23,6 +23,8 @@ services:
         condition: service_completed_successfully
     env_file:
       - ../../.cloud/env/.env.dev
+      # Opens the integration tokens the API encrypts.
+      - ../../.cloud/env/.env.dev.secrets-key
     environment:
       # Literal value: `environment:` ${VAR} interpolation reads the host shell,
       # not the service's env_file.

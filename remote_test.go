@@ -91,8 +91,9 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-func gitlabIntegration(domain string) codeclarity.Integration {
-	return codeclarity.Integration{Id: uuid.New(), AccessToken: testToken, ServiceDomain: domain}
+func gitlabIntegration(t *testing.T, domain string) codeclarity.Integration {
+	t.Helper()
+	return sealedIntegration(t, domain, testToken)
 }
 
 func headAnalysis() codeclarity.Analysis {
@@ -109,7 +110,7 @@ func TestProjectOnAnotherHostStartsNoGitAndUsesNoToken(t *testing.T) {
 	fakeDNS(t, map[string]string{"gitlab.example.com": "203.0.113.10", "evil.example.org": "203.0.113.20"})
 
 	err := Git(headAnalysis(), vcsProject("https://evil.example.org/group/repo"),
-		gitlabIntegration("https://gitlab.example.com"), uuid.New())
+		gitlabIntegration(t, "https://gitlab.example.com"), uuid.New())
 
 	if !errors.Is(err, ErrRemoteNotAllowed) {
 		t.Fatalf("want ErrRemoteNotAllowed, got %v", err)
@@ -133,7 +134,7 @@ func TestOnlyHTTPSURLsAreAcceptedForAHostNotAllowlisted(t *testing.T) {
 		"git@gitlab.example.com:group/repo.git",
 		"https://user:pass@gitlab.example.com/group/repo",
 	} {
-		err := Git(headAnalysis(), vcsProject(u), gitlabIntegration("https://gitlab.example.com"), uuid.New())
+		err := Git(headAnalysis(), vcsProject(u), gitlabIntegration(t, "https://gitlab.example.com"), uuid.New())
 		if !errors.Is(err, ErrRemoteNotAllowed) {
 			t.Errorf("%s: want ErrRemoteNotAllowed, got %v", u, err)
 		}
@@ -157,7 +158,7 @@ func TestHTTPIsRefusedUnlessTheIntegrationHostIsAllowlisted(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Setenv(allowedPrivateHostsEnv, tc.allow)
-		err := Git(headAnalysis(), vcsProject(tc.project), gitlabIntegration(tc.domain), uuid.New())
+		err := Git(headAnalysis(), vcsProject(tc.project), gitlabIntegration(t, tc.domain), uuid.New())
 		if !errors.Is(err, ErrRemoteNotAllowed) {
 			t.Errorf("%s on %s (allow %q): want ErrRemoteNotAllowed, got %v", tc.project, tc.domain, tc.allow, err)
 		}
@@ -202,7 +203,7 @@ func TestPrivateAddressIsRefusedUnlessTheOperatorAllowsTheHost(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Setenv(allowedPrivateHostsEnv, tc.allow)
-		err := Git(headAnalysis(), vcsProject(tc.project), gitlabIntegration(tc.domain), uuid.New())
+		err := Git(headAnalysis(), vcsProject(tc.project), gitlabIntegration(t, tc.domain), uuid.New())
 		if !errors.Is(err, ErrRemoteNotAllowed) {
 			t.Errorf("%s (allow %q): want ErrRemoteNotAllowed, got %v", tc.project, tc.allow, err)
 		}
@@ -368,7 +369,7 @@ func TestCloneFromAllowedPrivateHostSendsTheTokenOnlyAsAHeader(t *testing.T) {
 	org := uuid.New()
 	project := vcsProject("https://" + host + "/repo.git")
 	analysis := headAnalysis()
-	if err := Git(analysis, project, gitlabIntegration("https://"+host), org); err != nil {
+	if err := Git(analysis, project, gitlabIntegration(t, "https://"+host), org); err != nil {
 		t.Fatalf("clone: %v", err)
 	}
 
@@ -419,7 +420,7 @@ func TestHTTPCloneFromAllowedPrivateHostSendsTheTokenOnlyAsAHeader(t *testing.T)
 	org := uuid.New()
 	project := vcsProject("http://" + host + "/repo.git")
 	analysis := headAnalysis()
-	if err := Git(analysis, project, gitlabIntegration("http://"+host), org); err != nil {
+	if err := Git(analysis, project, gitlabIntegration(t, "http://"+host), org); err != nil {
 		t.Fatalf("clone: %v", err)
 	}
 
@@ -474,7 +475,7 @@ func TestCommitCloneWithoutTheCacheSendsTheTokenOnEveryFetch(t *testing.T) {
 	}
 	analysis := codeclarity.Analysis{Id: uuid.New(), Branch: "main", Commit: commit}
 
-	if err := Git(analysis, project, gitlabIntegration("https://"+host), org); err != nil {
+	if err := Git(analysis, project, gitlabIntegration(t, "https://"+host), org); err != nil {
 		t.Fatalf("clone at commit: %v", err)
 	}
 
@@ -505,7 +506,7 @@ func TestNumericHostFormsAreRefused(t *testing.T) {
 	fakeDNS(t, map[string]string{"2130706433": "203.0.113.1", "0x7f.1": "203.0.113.1", "127.1": "203.0.113.1"})
 
 	for _, host := range []string{"2130706433", "0x7f.1", "127.1"} {
-		err := Git(headAnalysis(), vcsProject("https://"+host+"/repo"), gitlabIntegration("https://"+host), uuid.New())
+		err := Git(headAnalysis(), vcsProject("https://"+host+"/repo"), gitlabIntegration(t, "https://"+host), uuid.New())
 		if !errors.Is(err, ErrRemoteNotAllowed) {
 			t.Errorf("%s: want ErrRemoteNotAllowed, got %v", host, err)
 		}
@@ -533,7 +534,7 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	fakeDNS(t, map[string]string{"gitlab.test": "127.0.0.1"})
 	host := "gitlab.test:" + srv.port(t)
 
-	err := Git(headAnalysis(), vcsProject("https://"+host+"/moved.git"), gitlabIntegration("https://"+host), uuid.New())
+	err := Git(headAnalysis(), vcsProject("https://"+host+"/moved.git"), gitlabIntegration(t, "https://"+host), uuid.New())
 
 	if err == nil {
 		t.Fatal("want the clone to fail on a redirect")
@@ -560,7 +561,7 @@ func TestSubmoduleOnAForeignPublicHostIsClonedWithoutTheToken(t *testing.T) {
 	org := uuid.New()
 	project := vcsProject("https://" + host + "/repo.git")
 	analysis := headAnalysis()
-	if err := Git(analysis, project, gitlabIntegration("https://"+host), org); err != nil {
+	if err := Git(analysis, project, gitlabIntegration(t, "https://"+host), org); err != nil {
 		t.Fatalf("clone: %v", err)
 	}
 
@@ -588,7 +589,7 @@ func TestSubmoduleOnAnInternalHostIsRefused(t *testing.T) {
 	host := "gitlab.internal:" + main.port(t)
 	main.addRepo(t, "repo", map[string]string{"a": "a"}, "https://other.internal:"+other.port(t)+"/lib.git", subCommit)
 
-	err := Git(headAnalysis(), vcsProject("https://"+host+"/repo.git"), gitlabIntegration("https://"+host), uuid.New())
+	err := Git(headAnalysis(), vcsProject("https://"+host+"/repo.git"), gitlabIntegration(t, "https://"+host), uuid.New())
 
 	if !errors.Is(err, ErrRemoteNotAllowed) {
 		t.Fatalf("want ErrRemoteNotAllowed, got %v", err)
@@ -612,7 +613,7 @@ func TestHTTPSubmoduleOnAnAllowlistedIntegrationHostIsCloned(t *testing.T) {
 	org := uuid.New()
 	project := vcsProject("http://" + host + "/repo.git")
 	analysis := headAnalysis()
-	if err := Git(analysis, project, gitlabIntegration("http://"+host), org); err != nil {
+	if err := Git(analysis, project, gitlabIntegration(t, "http://"+host), org); err != nil {
 		t.Fatalf("clone: %v", err)
 	}
 
@@ -642,7 +643,7 @@ func TestHTTPSubmoduleIsRefusedOffAnAllowlistedIntegrationHost(t *testing.T) {
 			repo := strings.ReplaceAll(tc.name, " ", "-")
 			main.addRepo(t, repo, map[string]string{"a": "a"}, "http://"+tc.subHost+":"+other.port(t)+"/lib.git", subCommit)
 
-			err := Git(headAnalysis(), vcsProject("https://"+host+"/"+repo+".git"), gitlabIntegration("https://"+host), uuid.New())
+			err := Git(headAnalysis(), vcsProject("https://"+host+"/"+repo+".git"), gitlabIntegration(t, "https://"+host), uuid.New())
 
 			if !errors.Is(err, ErrRemoteNotAllowed) {
 				t.Fatalf("want ErrRemoteNotAllowed, got %v", err)
