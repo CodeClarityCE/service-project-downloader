@@ -61,7 +61,7 @@ func newLinkRepo(t *testing.T) linkRepo {
 		bare:        bare,
 		url:         "https://" + host,
 		project:     vcsProject("https://" + host + "/repo.git"),
-		integration: gitlabIntegration("https://" + host),
+		integration: gitlabIntegration(t, "https://"+host),
 	}
 }
 

@@ -67,6 +67,8 @@ func downloadFailureReason(err error) string {
 		return "the repository address is not allowed: it must be an https URL on the integration's host (plain http only for a host in GITLAB_ALLOWED_PRIVATE_HOSTS), and its host and submodules must not resolve to an internal address"
 	case errors.Is(err, ErrInvalidRevision):
 		return "the requested branch or commit is not a valid name"
+	case errors.Is(err, ErrTokenUnreadable):
+		return "the integration's access token could not be decrypted; ask the CodeClarity operator to check SECRETS_ENCRYPTION_KEY, or replace the token in the integration settings"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "the repository download timed out"
 	default:
